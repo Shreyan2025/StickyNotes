@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sticky Notes — Single‑File Web App</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --panel: #ffffff;
+      --text: #1f2328;
+      --muted: #6b7280;
+      --ring: rgba(59,130,246,.4);
+      --shadow: 0 10px 20px rgba(0,0,0,.05), 0 2px 6px rgba(0,0,0,.06);
+    }
+    [data-theme="dark"]{
+      --bg:#0b0e14; --panel:#121723; --text:#e6e8ee; --muted:#9aa3b2; --ring: rgba(99,102,241,.5);
+      --shadow: 0 12px 24px rgba(0,0,0,.35), 0 2px 8px rgba(0,0,0,.5);
+    }
+
+    *{ box-sizing: border-box }
+    html,body{ height:100% }
+    body{
+      margin:0; font: 14px/1.4 system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, "Helvetica Neue", Arial, "Noto Sans", "Apple Color Emoji", "Segoe UI Emoji";
+      background: var(--bg); color:var(--text);
+    }
+
+    /* Top bar */
+    .topbar{
+      position: sticky; top:0; z-index:999;
+      display:flex; gap:.75rem; align-items:center; padding:.75rem 1rem;
+      backdrop-filter: saturate(1.2) blur(6px);
+      background: linear-gradient(180deg, rgba(255,255,255,.7), rgba(255,255,255,.3));
+      border-bottom: 1px solid rgba(0,0,0,.06);
+    }
+    [data-theme="dark"] .topbar{ background: linear-gradient(180deg, rgba(18,23,35,.75), rgba(18,23,35,.3)); border-color: rgba(255,255,255,.06) }
+
+    .brand{ font-weight:700; letter-spacing:.2px; margin-right:.25rem }
+    .spacer{ flex:1 }
+
+    .btn{ appearance:none; user-select:none; cursor:pointer; border:1px solid transparent; border-radius:10px; padding:.55rem .8rem; background:var(--panel); color:var(--text); box-shadow: var(--shadow); transition: transform .05s ease, box-shadow .2s ease, border-color .2s ease; font-weight:600 }
+    .btn:hover{ transform: translateY(-1px) }
+    .btn:active{ transform: translateY(0) }
+
+    .seg{ display:flex; gap:.5rem; align-items:center; background:var(--panel); padding:.4rem; border-radius:12px; box-shadow: var(--shadow) }
+    .seg > *{ flex: none }
+    .seg input[type="text"]{ outline:none; border:none; background:transparent; color:var(--text); padding:.45rem .6rem; min-width:220px }
+    .seg select, .seg input[type="color"]{ border:none; background:transparent }
+
+    .hint{ color:var(--muted); font-size:12px }
+
+    /* Board */
+    .board{
+      position:relative; height: calc(100% - 68px); /* rest of viewport */
+      min-height: 480px; padding: 18px; overflow:auto;
+      background-image: radial-gradient(circle at 25px 25px, rgba(0,0,0,.04) 1px, transparent 1px);
+      background-size: 50px 50px;
+    }
+
+    /* Note */
+    .note{
+      position:absolute; width:220px; min-width:160px; min-height:140px; border-radius:14px; box-shadow: var(--shadow);
+      display:flex; flex-direction:column; overflow:hidden; border:1px solid rgba(0,0,0,.06);
+      transform: translateZ(0); /* enable GPU for smoother drag */
+    }
+    .note[hidden]{ display:none }
+
+    .note[data-color="yellow"]{ background:#fff6a9 }
+    .note[data-color="pink"]{ background:#ffd6e7 }
+    .note[data-color="blue"]{ background:#cfe8ff }
+    .note[data-color="green"]{ background:#d7f4d1 }
+    .note[data-color="purple"]{ background:#eadcff }
+    .note[data-color="white"]{ background:#ffffff }
+
+    .note-header{ cursor:grab; display:flex; align-items:center; gap:.35rem; padding:.45rem .55rem; font-weight:600; user-select:none; background: rgba(255,255,255,.35) }
+    [data-theme="dark"] .note-header{ background: rgba(0,0,0,.2) }
+    .note-header .title{ flex:1; outline:none }
+    .note-header .actions{ display:flex; gap:.25rem }
+    .icon-btn{ border:none; background:transparent; cursor:pointer; padding:.2rem; border-radius:8px }
+    .icon-btn:hover{ background: rgba(0,0,0,.06) }
+    [data-theme="dark"] .icon-btn:hover{ background: rgba(255,255,255,.08) }
+
+    .note-body{ flex:1; padding:.65rem .7rem; outline:none; overflow:auto; white-space:pre-wrap }
+    .note-footer{ display:flex; align-items:center; gap:.4rem; padding:.35rem .5rem; font-size:12px; color:#475569; background: rgba(0,0,0,.04) }
+    [data-theme="dark"] .note-footer{ color:#94a3b8; background: rgba(255,255,255,.06) }
+
+    .resize{ position:absolute; width:14px; height:14px; right:4px; bottom:4px; cursor:nwse-resize; border-radius:3px; background: rgba(0,0,0,.2) }
+    [data-theme="dark"] .resize{ background: rgba(255,255,255,.35) }
+
+    .pin{ transform: rotate(0deg) }
+    .pinned .pin{ transform: rotate(-20deg) }
+    .pinned{ border: 1px dashed rgba(0,0,0,.25) }
+
+    .empty-state{ display:grid; place-content:center; gap:10px; text-align:center; color:var(--muted); height:100% }
+
+    /* Small screens */
+    @media (max-width:640px){
+      .seg input[type="text"]{ min-width:120px }
+      .note{ width: 70vw }
+    }
+  </style>
+</head>
+<body>
+  <div class="topbar">
+    <div class="brand">🗒️ Sticky Notes</div>
+    <div class="seg" role="group" aria-label="New note controls">
+      <button id="newBtn" class="btn" title="Add a new note (N)">New</button>
+      <label class="hint" for="colorPicker">Color</label>
+      <select id="colorPicker" title="Default color for new notes">
+        <option value="yellow">Yellow</option>
+        <option value="pink">Pink</option>
+        <option value="blue">Blue</option>
+        <option value="green">Green</option>
+        <option value="purple">Purple</option>
+        <option value="white">White</option>
+      </select>
+    </div>
+
+    <div class="seg" role="group" aria-label="Search">
+      <input id="search" type="text" placeholder="Search notes (/)"/>
+      <button id="clearSearch" class="btn" title="Clear search">Clear</button>
+    </div>
+
+    <div class="spacer"></div>
+
+    <div class="seg" role="group" aria-label="Data">
+      <button id="exportBtn" class="btn" title="Export notes to a file">Export</button>
+      <input id="importInput" type="file" accept="application/json" hidden>
+      <button id="importBtn" class="btn" title="Import notes from a file">Import</button>
+    </div>
+
+    <div class="seg" role="group" aria-label="Theme">
+      <button id="themeBtn" class="btn" title="Toggle light/dark (T)">Theme</button>
+    </div>
+  </div>
+
+  <div id="board" class="board" aria-live="polite">
+    <div id="empty" class="empty-state">
+      <div>No notes yet.</div>
+      <div class="hint">Click <b>New</b> or double‑click anywhere to create a note. Drag by the header; resize with the corner.</div>
+    </div>
+  </div>
+
+  <script>
+  (function(){
+    const LS_KEY = 'sticky_notes_v1';
+    const THEME_KEY = 'sticky_notes_theme';
+
+    /*** State ***/
+    let state = loadState();
+    let zTop = state.reduce((m,n)=> Math.max(m, n.z || 1), 1);
+
+    /*** DOM refs ***/
+    const board = document.getElementById('board');
+    const newBtn = document.getElementById('newBtn');
+    const colorPicker = document.getElementById('colorPicker');
+    const themeBtn = document.getElementById('themeBtn');
+    const search = document.getElementById('search');
+    const clearSearch = document.getElementById('clearSearch');
+    const exportBtn = document.getElementById('exportBtn');
+    const importBtn = document.getElementById('importBtn');
+    const importInput = document.getElementById('importInput');
+    const empty = document.getElementById('empty');
+
+    /*** Theme ***/
+    const savedTheme = localStorage.getItem(THEME_KEY) || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark':'light');
+    setTheme(savedTheme);
+    themeBtn.addEventListener('click', ()=> setTheme(document.documentElement.getAttribute('data-theme')==='dark' ? 'light':'dark'));
+    function setTheme(mode){ document.documentElement.setAttribute('data-theme', mode); localStorage.setItem(THEME_KEY, mode); }
+
+    /*** Render existing notes ***/
+    state.forEach(renderNote);
+    toggleEmpty();
+
+    /*** Create new note ***/
+    newBtn.addEventListener('click', ()=> createNote());
+    board.addEventListener('dblclick', (e)=>{
+      if(e.target.closest('.note')) return; // ignore when double clicking inside a note
+      const rect = board.getBoundingClientRect();
+      createNote({ x: e.clientX - rect.left - 110, y: e.clientY - rect.top - 20 });
+    });
+
+    /*** Search ***/
+    search.addEventListener('input', applySearch);
+    clearSearch.addEventListener('click', ()=>{ search.value=''; applySearch(); });
+
+    function applySearch(){
+      const q = search.value.trim().toLowerCase();
+      document.querySelectorAll('.note').forEach(el=>{
+        const text = (el.querySelector('.title').textContent + ' ' + el.querySelector('.note-body').textContent).toLowerCase();
+        el.hidden = !!q && !text.includes(q);
+      });
+    }
+
+    /*** Export/Import ***/
+    exportBtn.addEventListener('click', ()=>{
+      const data = JSON.stringify(state, null, 2);
+      const blob = new Blob([data], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = Object.assign(document.createElement('a'), { href:url, download:`sticky-notes-${new Date().toISOString().slice(0,10)}.json` });
+      document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+    });
+
+    importBtn.addEventListener('click', ()=> importInput.click());
+    importInput.addEventListener('change', async (e)=>{
+      const file = e.target.files[0]; if(!file) return;
+      try{
+        const text = await file.text();
+        const incoming = JSON.parse(text);
+        if(!Array.isArray(incoming)) throw new Error('Invalid file format');
+        // Merge by id; if conflict, keep the latest updated
+        const byId = new Map(state.map(n=>[n.id,n]));
+        incoming.forEach(n=>{
+          if(!n || typeof n!=='object') return;
+          const prev = byId.get(n.id);
+          if(!prev || (n.updated||0) > (prev.updated||0)) byId.set(n.id, n);
+        });
+        // Clear UI & re-render
+        state = [...byId.values()];
+        document.querySelectorAll('.note').forEach(n=>n.remove());
+        state.forEach(renderNote);
+        saveState(); toggleEmpty(); applySearch();
+        alert('Import successful. Notes merged.');
+      }catch(err){ alert('Import failed: '+ err.message) }
+      importInput.value = '';
+    });
+
+    /*** Helpers ***/
+    function createNote(pos){
+      const id = 'n_'+Math.random().toString(36).slice(2,8);
+      const now = Date.now();
+      const color = colorPicker.value;
+      const note = { id, title:'', content:'', color, x:(pos?.x?? 32)+rand(-10,10), y:(pos?.y?? 32)+rand(-6,6), w:220, h:160, z: ++zTop, pinned:false, created: now, updated: now };
+      state.push(note); renderNote(note); saveState(); toggleEmpty();
+    }
+
+    function renderNote(note){
+      const el = document.createElement('section');
+      el.className='note'; el.dataset.color = note.color; el.style.left=note.x+'px'; el.style.top=note.y+'px'; el.style.width=note.w+'px'; el.style.height=note.h+'px'; el.style.zIndex = note.z||1;
+      if(note.pinned) el.classList.add('pinned');
+
+      el.innerHTML = `
+        <header class="note-header" data-role="drag">
+          <div class="title" contenteditable="true" spellcheck="false" placeholder="Title">${escapeHtml(note.title)}</div>
+          <div class="actions">
+            <button class="icon-btn pin" title="Pin (prevents moving)">📌</button>
+            <button class="icon-btn color" title="Cycle color">🎨</button>
+            <button class="icon-btn del" title="Delete">🗑️</button>
+          </div>
+        </header>
+        <div class="note-body" contenteditable="true" spellcheck="true" placeholder="Write something...">${escapeHtml(note.content)}</div>
+        <footer class="note-footer">
+          <span class="time" title="Last updated">${timeAgo(note.updated)}</span>
+          <span class="spacer"></span>
+          <span class="size">${Math.round(note.w)}×${Math.round(note.h)}</span>
+        </footer>
+        <div class="resize" title="Resize"></div>
+      `;
+
+      // Placeholder behavior for contenteditable
+      for(const sel of ['.title', '.note-body']){
+        const n = el.querySelector(sel);
+        n.addEventListener('focus', ()=> n.dataset.hadFocus = true);
+        n.addEventListener('blur', ()=>{ if(!n.textContent.trim()) n.innerHTML=''; });
+      }
+
+      // Actions
+      const titleEl = el.querySelector('.title');
+      const bodyEl  = el.querySelector('.note-body');
+      const pinBtn  = el.querySelector('.pin');
+      const delBtn  = el.querySelector('.del');
+      const colorBtn= el.querySelector('.color');
+      const resizeH = el.querySelector('.resize');
+
+      titleEl.addEventListener('input', commit);
+      bodyEl.addEventListener('input', commit);
+
+      pinBtn.addEventListener('click', ()=>{
+        note.pinned = !note.pinned; el.classList.toggle('pinned', note.pinned); commit();
+      });
+
+      colorBtn.addEventListener('click', ()=>{
+        const colors = ['yellow','pink','blue','green','purple','white'];
+        const idx = colors.indexOf(note.color);
+        note.color = colors[(idx+1)%colors.length]; el.dataset.color = note.color; commit();
+      });
+
+      delBtn.addEventListener('click', ()=>{
+        if(confirm('Delete this note?')){ el.remove(); state = state.filter(n=>n.id!==note.id); saveState(); toggleEmpty(); }
+      });
+
+      // Bring to front on click
+      el.addEventListener('pointerdown', ()=>{ el.style.zIndex = note.z = ++zTop; saveState(); });
+
+      // Dragging
+      const dragHandle = el.querySelector('[data-role="drag"]');
+      let dragging = false, startX=0, startY=0, baseX=0, baseY=0;
+      dragHandle.addEventListener('pointerdown', (e)=>{
+        if(note.pinned) return; dragging=true; el.setPointerCapture(e.pointerId); dragHandle.style.cursor='grabbing';
+        startX=e.clientX; startY=e.clientY; baseX=note.x; baseY=note.y;
+      });
+      el.addEventListener('pointermove', (e)=>{
+        if(!dragging) return; const dx=e.clientX-startX, dy=e.clientY-startY;
+        note.x = baseX + dx; note.y = baseY + dy; el.style.left=note.x+'px'; el.style.top=note.y+'px';
+      });
+      el.addEventListener('pointerup', (e)=>{ if(dragging){ dragging=false; dragHandle.style.cursor='grab'; commit(); } });
+
+      // Resizing
+      let resizing=false, rw=0, rh=0, sx=0, sy=0;
+      resizeH.addEventListener('pointerdown', (e)=>{ resizing=true; el.setPointerCapture(e.pointerId); sx=e.clientX; sy=e.clientY; rw=note.w; rh=note.h; });
+      el.addEventListener('pointermove', (e)=>{
+        if(!resizing) return; const dx=e.clientX-sx, dy=e.clientY-sy;
+        note.w = Math.max(160, rw+dx); note.h = Math.max(120, rh+dy);
+        el.style.width=note.w+'px'; el.style.height=note.h+'px'; el.querySelector('.size').textContent = `${Math.round(note.w)}×${Math.round(note.h)}`;
+      });
+      el.addEventListener('pointerup', ()=>{ if(resizing){ resizing=false; commit(); }});
+
+      board.appendChild(el);
+
+      function commit(){
+        note.title = titleEl.textContent.trim();
+        note.content = bodyEl.textContent.trim();
+        note.updated = Date.now();
+        el.querySelector('.time').textContent = timeAgo(note.updated);
+        saveState();
+      }
+    }
+
+    function toggleEmpty(){ empty.style.display = state.length ? 'none' : 'grid'; }
+
+    function saveState(){ localStorage.setItem(LS_KEY, JSON.stringify(state)); }
+    function loadState(){ try{ return JSON.parse(localStorage.getItem(LS_KEY)||'[]'); }catch{ return [] } }
+
+    function timeAgo(ts){
+      const s = Math.floor((Date.now()-ts)/1000);
+      if(s<10) return 'just now';
+      const m = Math.floor(s/60), h = Math.floor(m/60), d = Math.floor(h/24);
+      if(s<60) return `${s}s ago`;
+      if(m<60) return `${m}m ago`;
+      if(h<48) return `${h}h ago`;
+      return `${d}d ago`;
+    }
+    function rand(a,b){ return a + Math.random()*(b-a) }
+
+    function escapeHtml(str){
+      return String(str||'').replace(/[&<>"']/g, m=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[m]) );
+    }
+
+    /*** Keyboard shortcuts ***/
+    window.addEventListener('keydown', (e)=>{
+      if(e.key==='/' && !e.metaKey && !e.ctrlKey){ e.preventDefault(); search.focus(); }
+      if((e.key==='n' || e.key==='N') && !e.metaKey && !e.ctrlKey){ e.preventDefault(); createNote(); }
+      if((e.key==='t' || e.key==='T') && !e.metaKey && !e.ctrlKey){ e.preventDefault(); themeBtn.click(); }
+    });
+  })();
+  </script>
+</body>
+</html>
